@@ -1,3 +1,4 @@
+import os
 import streamlit as st
 import pandas as pd
 from datetime import datetime, timedelta
@@ -5,7 +6,13 @@ from supabase import create_client
 from catalog import render_catalog, render_users
 from operations import render_production, render_sales_and_reports
 
-st.set_page_config(page_title="Учёт Мясного Цеха (₸)", page_icon="🥩", layout="wide")
+logo_file = "logo.png" if os.path.exists("logo.png") else ("logo.jpg" if os.path.exists("logo.jpg") else None)
+
+st.set_page_config(
+    page_title="КӘУАП | ШАШЛЫК — Учёт цеха (₸)",
+    page_icon=logo_file if logo_file else "🔥",
+    layout="wide"
+)
 
 url = str(st.secrets["SUPABASE_URL"]).strip()
 key = str(st.secrets["SUPABASE_KEY"]).strip()
@@ -22,9 +29,12 @@ if "user" not in st.session_state:
     st.session_state.user = None
 
 if st.session_state.user is None:
-    st.title("🥩 Учёт Мясного Цеха (₸) — Вход")
-    _, col_c, _ = st.columns([1, 1.5, 1])
+    _, col_c, _ = st.columns([1, 1.3, 1])
     with col_c:
+        if logo_file:
+            _, img_c, _ = st.columns([1, 1.2, 1])
+            img_c.image(logo_file, use_container_width=True)
+        st.markdown("<h2 style='text-align: center;'>КӘУАП | ШАШЛЫК — Учёт цеха (₸)</h2>", unsafe_allow_html=True)
         with st.form("login_form"):
             u_login = st.text_input("Логин")
             u_pass = st.text_input("Пароль", type="password")
@@ -35,15 +45,16 @@ if st.session_state.user is None:
                     st.rerun()
                 else:
                     st.error("Неверный логин или пароль!")
-        st.caption("Логины (пароль 1234): admin, buh, tech, manager")
     st.stop()
 
 user = st.session_state.user
 role = user["role"]
 fin_ok = role in ("admin", "accountant")
 
-c1, c2 = st.columns([4, 1])
-c1.title("🥩 Учёт Мясного Цеха (₸)")
+c_logo, c1, c2 = st.columns([0.7, 3.8, 1])
+if logo_file:
+    c_logo.image(logo_file, width=85)
+c1.title("КӘУАП | ШАШЛЫК — Учёт цеха (₸)")
 c1.caption(f"Сотрудник: **{user['full_name']}** | Роль: **{ROLES.get(role, role)}**")
 if c2.button("🚪 Выйти", use_container_width=True):
     st.session_state.user = None

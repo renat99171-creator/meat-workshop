@@ -2,6 +2,7 @@ import streamlit as st
 import pandas as pd
 from datetime import datetime, timedelta
 from supabase import create_client
+from catalog import render_catalog, render_users
 
 st.set_page_config(page_title="Учёт Мясного Цеха (₸)", page_icon="🥩", layout="wide")
 
@@ -67,18 +68,19 @@ items = supabase.table("items").select("*").order("name").execute().data or []
 cps = supabase.table("counterparties").select("*").order("name").execute().data or []
 batches = supabase.table("batches").select("*, items(name, unit, category, type)").gt("current_quantity", 0).order("expiry_date").execute().data or []
 
-# 1. СКЛАД
+# 1. СКЛАД И СПИСАНИЕ
 with tm["📦 Склад"]:
-    if st.button("🔄 Обновить"):
+    if st.button("🔄 Обновить остатки"):
         st.rerun()
-    t1, t2, t3 = st.tabs(["🥩 Сырьё", "🌭 Готовая продукция", "🗑️ Списание / Возврат"])
+    t1, t2, t3 = st.tabs(["🥩 Сырьё на складе", "🌭 Готовая продукция", "🗑️ Списание / Возврат"])
+
     with t1:
         if role == "manager":
-            st.info("Скрыто для менеджера.")
+            st.info("Скрыто для роли Менеджер.")
         else:
             rb = [b for b in batches if (b.get("items") or {}).get("type") == "raw"]
             if not rb:
-                st.info("Сырья на складе нет.")
+                st.info("На складе пока нет сырья.")
             else:
                 rows = []
                 for b in rb:
@@ -92,7 +94,7 @@ with tm["📦 Склад"]:
     with t2:
         fb = [b for b in batches if (b.get("items") or {}).get("type") == "finished"]
         if not fb:
-            st.info("Готовой продукции нет.")
+            st.info("На складе пока нет готовой продукции.")
         else:
             rows = []
             for b in fb:
@@ -126,63 +128,69 @@ with tm["📦 Склад"]:
                         st.success("Готово!")
                         st.rerun()
 
-# 2. ПРИХОД СЫРЬЯ
+# 2. ПРИХОД СЫРЬЯ (СВЯЗАН СО СПРАВОЧНИКОМ)
 if "➕ Приход сырья" in tm:
     with tm["➕ Приход сырья"]:
+        st.subheader("Оформление прихода сырья (выбор из справочника)")
+        st.caption("💡 Если нужного мяса, специй или поставщика нет в списке — добавьте их во вкладке **«⚙️ Справочники»**.")
         raw_i = [i for i in items if i["type"] == "raw"]
         sups = [c for c in cps if c["type"] == "supplier"]
+
         if not raw_i:
-            st.warning("Добавьте сырьё в Справочниках.")
+            st.warning("В справочнике пока нет сырья. Перейдите во вкладку «⚙️ Справочники» и нажмите «➕ Добавить в справочник».")
         else:
             with st.form("p_f", clear_on_submit=True):
                 smap = {"-- Без поставщика --": None}
                 for s in sups:
                     smap[s["name"]] = s["id"]
-                ss = st.selectbox("Поставщик", list(smap.keys()))
+                ss = st.selectbox("Поставщик (из справочника)", list(smap.keys()))
+
                 imap = {f"{i['name']} [{i['category']}] ({i['unit']})": i for i in raw_i}
-                si = st.selectbox("Сырьё *", list(imap.keys()))
+                si = st.selectbox("Сырьё (из справочника) *", list(imap.keys()))
+
                 c1, c2, c3 = st.columns(3)
-                pd_d = c1.date_input("Дата", value=datetime.now().date())
+                pd_d = c1.date_input("Дата прихода", value=datetime.now().date())
                 pq = c2.number_input("Количество *", min_value=0.001, step=1.0, format="%.3f")
-                pp = c3.number_input("Цена за ед. (₸) *", min_value=0.0, step=100.0, format="%.2f")
-                pb = st.text_input("Номер партии (необязательно)")
-                if st.form_submit_button("💾 Оприходовать", type="primary"):
+                pp = c3.number_input("Цена за 1 ед. (₸) *", min_value=0.0, step=100.0, format="%.2f")
+                pb = st.text_input("Номер партии / накладной (пусто = авто по дате)")
+
+                if st.form_submit_button("💾 Оприходовать на склад", type="primary"):
                     io = imap[si]
                     exp = pd_d + timedelta(days=int(io.get("shelf_life_days") or 7))
                     ab = pb.strip() if pb.strip() else f"ПР-{pd_d.strftime('%d.%m.%Y')}"
-                    rb = supabase.table("batches").insert({"item_id": io["id"], "batch_number": ab, "initial_quantity": pq, "current_quantity": pq, "cost_price_kzt": pp, "production_date": str(pd_d), "expiry_date": str(exp)}).execute()
+                    rb = supabase.table("batches").insert({
+                        "item_id": io["id"], "batch_number": ab, "initial_quantity": pq,
+                        "current_quantity": pq, "cost_price_kzt": pp,
+                        "production_date": str(pd_d), "expiry_date": str(exp)
+                    }).execute()
                     if rb.data:
-                        supabase.table("movements").insert({"movement_type": "purchase", "item_id": io["id"], "batch_id": rb.data[0]["id"], "counterparty_id": smap[ss], "quantity": pq, "price_kzt": pp, "comment": f"[{user['full_name']}] Приход {ab}"}).execute()
+                        supabase.table("movements").insert({
+                            "movement_type": "purchase", "item_id": io["id"],
+                            "batch_id": rb.data[0]["id"], "counterparty_id": smap[ss],
+                            "quantity": pq, "price_kzt": pp, "comment": f"[{user['full_name']}] Приход {ab}"
+                        }).execute()
                         st.success(f"Приход {io['name']} ({pq} {io['unit']}) сохранён!")
 
 # 3. ПРОИЗВОДСТВО
 if "🏭 Производство" in tm:
     with tm["🏭 Производство"]:
-        pa, pr = st.tabs(["🔨 Выпуск продукции", "📜 Рецептуры"])
+        pa, pr = st.tabs(["🔨 Выпуск продукции", "📜 Рецептуры (Техкарты)"])
         recs = supabase.table("recipes").select("*, items(name, unit, shelf_life_days), recipe_ingredients(*, items(name, unit))").execute().data or []
 
         with pr:
             fin_i = [i for i in items if i["type"] == "finished"]
             raw_i = [i for i in items if i["type"] == "raw"]
             if not fin_i or not raw_i:
-                st.warning("Добавьте сырьё и готовую продукцию в Справочниках.")
+                st.warning("Добавьте сырьё и готовую продукцию во вкладке «⚙️ Справочники».")
             else:
                 fmap = {f"{i['name']} ({i['unit']})": i for i in fin_i}
-                sf = st.selectbox("Готовый продукт", list(fmap.keys()))
+                sf = st.selectbox("Готовый продукт (из справочника)", list(fmap.keys()))
                 rn = st.text_input("Название рецепта", value="Стандарт (на 10 кг)")
                 bo = st.number_input("Базовый выход", min_value=0.1, value=10.0, step=1.0)
                 if "ting" not in st.session_state:
                     st.session_state.ting = []
                 ci1, ci2, ci3 = st.columns([3, 2, 1])
                 rmap = {f"{i['name']} ({i['unit']})": i for i in raw_i}
-                ii = ci1.selectbox("Сырьё", list(rmap.keys()))
+                ii = ci1.selectbox("Сырьё (из справочника)", list(rmap.keys()))
                 iq = ci2.number_input("Норма", min_value=0.001, step=0.1, format="%.3f")
                 if ci3.button("➕ Добавить"):
-                    st.session_state.ting.append({"raw_item_id": rmap[ii]["id"], "name": rmap[ii]["name"], "unit": rmap[ii]["unit"], "quantity": iq})
-                if st.session_state.ting:
-                    st.table(pd.DataFrame(st.session_state.ting)[["name", "quantity", "unit"]])
-                    b1, b2 = st.columns(2)
-                    if b1.button("💾 Сохранить рецепт", type="primary"):
-                        nr = supabase.table("recipes").insert({"finished_item_id": fmap[sf]["id"], "name": rn, "output_quantity": bo}).execute()
-                        if nr.data:
-                            rid = nr.data[0]["id"]

@@ -2,6 +2,7 @@ import streamlit as st
 import pandas as pd
 from datetime import datetime, timedelta
 
+
 def render_production(supabase, items, batches, user):
     pa, pr = st.tabs(["🔨 Выпуск продукции", "📜 Рецептуры (Техкарты)"])
     recs = supabase.table("recipes").select("*, items(name, unit, shelf_life_days), recipe_ingredients(*, items(name, unit))").execute().data or []

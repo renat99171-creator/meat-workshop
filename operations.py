@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 
 def render_production(supabase, items, batches, user):
-    pa, pr = st.tabs(["🔨 Выпуск продукции", "📜 Рецептуры (Техкарты)"])
+    pa, pr = st.tabs(["🔨 Выпуск продукции", "📜 Рецептуры"])
     recs = supabase.table("recipes").select("*, items(name, unit, shelf_life_days), recipe_ingredients(*, items(name, unit))").execute().data or []
 
     with pr:
@@ -14,42 +14,30 @@ def render_production(supabase, items, batches, user):
             st.warning("Добавьте сырьё и готовую продукцию во вкладке «⚙️ Справочники».")
         else:
             fmap = {f"{i['name']} ({i['unit']})": i for i in fin_i}
-            sf = st.selectbox("Готовый продукт (из справочника)", list(fmap.keys()))
+            sf = st.selectbox("Готовый продукт", list(fmap.keys()))
             rn = st.text_input("Название рецепта", value="Стандарт (на 10 кг)")
             bo = st.number_input("Базовый выход", min_value=0.1, value=10.0, step=1.0)
             if "ting" not in st.session_state:
                 st.session_state.ting = []
             ci1, ci2, ci3 = st.columns([3, 2, 1])
             rmap = {f"{i['name']} ({i['unit']})": i for i in raw_i}
-            ii = ci1.selectbox("Сырьё (из справочника)", list(rmap.keys()))
+            ii = ci1.selectbox("Сырьё", list(rmap.keys()))
             iq = ci2.number_input("Норма", min_value=0.001, step=0.1, format="%.3f")
             if ci3.button("➕ Добавить"):
-                st.session_state.ting.append({
-                    "raw_item_id": rmap[ii]["id"],
-                    "name": rmap[ii]["name"],
-                    "unit": rmap[ii]["unit"],
-                    "quantity": iq
-                })
+                st.session_state.ting.append({"raw_item_id": rmap[ii]["id"], "name": rmap[ii]["name"], "unit": rmap[ii]["unit"], "quantity": iq})
             if st.session_state.ting:
                 st.table(pd.DataFrame(st.session_state.ting)[["name", "quantity", "unit"]])
                 b1, b2 = st.columns(2)
                 if b1.button("💾 Сохранить рецепт", type="primary"):
-                    nr = supabase.table("recipes").insert({
-                        "finished_item_id": fmap[sf]["id"],
-                        "name": rn,
-                        "output_quantity": bo
-                    }).execute()
+                    nr = supabase.table("recipes").insert({"finished_item_id": fmap[sf]["id"], "name": rn, "output_quantity": bo}).execute()
                     if nr.data:
                         rid = nr.data[0]["id"]
-                        rows = [{"recipe_id": rid, "raw_item_id": x["raw_item_id"], "quantity": x["quantity"]} for x in st.session_state.ting]
-                        supabase.table("recipe_ingredients").insert(rows).execute()
+                        supabase.table("recipe_ingredients").insert([{"recipe_id": rid, "raw_item_id": x["raw_item_id"], "quantity": x["quantity"]} for x in st.session_state.ting]).execute()
                         st.session_state.ting = []
-                        st.success("Рецепт сохранён!")
                         st.rerun()
                 if b2.button("Очистить"):
                     st.session_state.ting = []
                     st.rerun()
-
         st.divider()
         for r in recs:
             with st.expander(f"📋 {r['items']['name']} — {r['name']} (Выход: {r['output_quantity']} {r['items']['unit']})"):
@@ -65,8 +53,7 @@ def render_production(supabase, items, batches, user):
             st.info("Сначала создайте рецепт во вкладке «📜 Рецептуры».")
         else:
             rmap = {f"{r['items']['name']} ({r['name']})": r for r in recs}
-            sr = st.selectbox("Рецепт", list(rmap.keys()))
-            ro = rmap[sr]
+            ro = rmap[st.selectbox("Рецепт", list(rmap.keys()))]
             cb = float(ro["output_quantity"])
             c1, c2 = st.columns(2)
             plq = c1.number_input("План выпуска", min_value=0.1, value=cb, step=1.0)
@@ -77,14 +64,9 @@ def render_production(supabase, items, batches, user):
                 rid = ing["raw_item_id"]
                 nq = round(float(ing["quantity"]) * rat, 3)
                 av = sum(float(b["current_quantity"]) for b in batches if b["item_id"] == rid)
-                fin_in[rid] = st.number_input(
-                    f"{ing['items']['name']} (Норма: {nq} | Склад: {av:.3f})",
-                    min_value=0.0, value=nq, step=0.05, format="%.3f", key=f"fi_{rid}"
-                )
+                fin_in[rid] = st.number_input(f"{ing['items']['name']} (Норма: {nq} | Склад: {av:.3f})", min_value=0.0, value=nq, step=0.05, format="%.3f", key=f"fi_{rid}")
             if st.button("🏭 Выпустить продукцию", type="primary"):
-                tc = 0.0
-                err = None
-                plan = []
+                tc, err, plan = 0.0, None, []
                 for rid, need in fin_in.items():
                     if need <= 0:
                         continue
@@ -108,24 +90,11 @@ def render_production(supabase, items, batches, user):
                     bn = f"ВЫП-{td.strftime('%d.%m.%Y-%H%M')}"
                     for bo, tk in plan:
                         supabase.table("batches").update({"current_quantity": round(float(bo["current_quantity"]) - tk, 3)}).eq("id", bo["id"]).execute()
-                        supabase.table("movements").insert({
-                            "movement_type": "production_out", "item_id": bo["item_id"],
-                            "batch_id": bo["id"], "quantity": tk,
-                            "price_kzt": float(bo["cost_price_kzt"]), "comment": f"[{user['full_name']}] В пр-во {bn}"
-                        }).execute()
+                        supabase.table("movements").insert({"movement_type": "production_out", "item_id": bo["item_id"], "batch_id": bo["id"], "quantity": tk, "price_kzt": float(bo["cost_price_kzt"]), "comment": f"[{user['full_name']}] В пр-во {bn}"}).execute()
                     fi = ro["items"]
-                    nfb = supabase.table("batches").insert({
-                        "item_id": ro["finished_item_id"], "batch_number": bn,
-                        "initial_quantity": fcq, "current_quantity": fcq,
-                        "cost_price_kzt": uc, "production_date": str(td),
-                        "expiry_date": str(td + timedelta(days=int(fi.get("shelf_life_days") or 7)))
-                    }).execute()
+                    nfb = supabase.table("batches").insert({"item_id": ro["finished_item_id"], "batch_number": bn, "initial_quantity": fcq, "current_quantity": fcq, "cost_price_kzt": uc, "production_date": str(td), "expiry_date": str(td + timedelta(days=int(fi.get("shelf_life_days") or 7)))}).execute()
                     if nfb.data:
-                        supabase.table("movements").insert({
-                            "movement_type": "production_in", "item_id": ro["finished_item_id"],
-                            "batch_id": nfb.data[0]["id"], "quantity": fcq,
-                            "price_kzt": uc, "comment": f"[{user['full_name']}] Выпуск {bn}"
-                        }).execute()
+                        supabase.table("movements").insert({"movement_type": "production_in", "item_id": ro["finished_item_id"], "batch_id": nfb.data[0]["id"], "quantity": fcq, "price_kzt": uc, "comment": f"[{user['full_name']}] Выпуск {bn}"}).execute()
                     st.success(f"Выпущено {fcq} {fi['unit']}! Партия {bn}.")
 
 
@@ -156,11 +125,7 @@ def render_sales_and_reports(supabase, batches, cps, user, mode="sales"):
                         st.error("Больше остатка!")
                     else:
                         supabase.table("batches").update({"current_quantity": round(cq - sq, 3)}).eq("id", bo["id"]).execute()
-                        supabase.table("movements").insert({
-                            "movement_type": "sale", "item_id": bo["item_id"], "batch_id": bo["id"],
-                            "counterparty_id": cmap[sc], "quantity": sq, "price_kzt": sp,
-                            "comment": f"[{user['full_name']}] {scm}"
-                        }).execute()
+                        supabase.table("movements").insert({"movement_type": "sale", "item_id": bo["item_id"], "batch_id": bo["id"], "counterparty_id": cmap[sc], "quantity": sq, "price_kzt": sp, "comment": f"[{user['full_name']}] {scm}"}).execute()
                         st.success(f"Отгружено на {sq * sp:,.2f} ₸!")
     else:
         rv = sum(float(b["current_quantity"]) * float(b["cost_price_kzt"]) for b in batches if (b.get("items") or {}).get("type") == "raw")
@@ -174,3 +139,10 @@ def render_sales_and_reports(supabase, batches, cps, user, mode="sales"):
         dtd = cd2.date_input("По:", value=datetime.now().date())
         mres = supabase.table("movements").select("*, items(name, unit), batches(cost_price_kzt)").gte("created_at", f"{dfd}T00:00:00").lte("created_at", f"{dtd}T23:59:59").order("created_at", desc=True).execute().data or []
         if mres:
+            trev = sum(float(m["quantity"]) * float(m["price_kzt"] or 0) for m in mres if m["movement_type"] == "sale")
+            tcogs = sum(float(m["quantity"]) * float((m.get("batches") or {}).get("cost_price_kzt") or 0) for m in mres if m["movement_type"] == "sale")
+            two = sum(float(m["quantity"]) * float(m["price_kzt"] or 0) for m in mres if m["movement_type"] == "write_off")
+            r1, r2, r3 = st.columns(3)
+            r1.metric("💵 Выручка", f"{trev:,.2f} ₸")
+            r2.metric("🗑️ Списания", f"{two:,.2f} ₸")
+            r3.metric("📈 Прибыль", f"{(trev - tcogs - two):,.2f} ₸")

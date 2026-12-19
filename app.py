@@ -3,6 +3,7 @@ import pandas as pd
 from datetime import datetime, timedelta
 from supabase import create_client
 from catalog import render_catalog, render_users
+from operations import render_production, render_sales_and_reports
 
 st.set_page_config(page_title="Учёт Мясного Цеха (₸)", page_icon="🥩", layout="wide")
 
@@ -68,7 +69,6 @@ items = supabase.table("items").select("*").order("name").execute().data or []
 cps = supabase.table("counterparties").select("*").order("name").execute().data or []
 batches = supabase.table("batches").select("*, items(name, unit, category, type)").gt("current_quantity", 0).order("expiry_date").execute().data or []
 
-# 1. СКЛАД И СПИСАНИЕ
 with tm["📦 Склад"]:
     if st.button("🔄 Обновить остатки"):
         st.rerun()
@@ -84,7 +84,13 @@ with tm["📦 Склад"]:
             else:
                 rows = []
                 for b in rb:
-                    r = {"Наименование": b["items"]["name"], "Категория": b["items"]["category"], "Партия": b["batch_number"], "Остаток": f"{float(b['current_quantity']):.3f} {b['items']['unit']}", "Годен до": b["expiry_date"]}
+                    r = {
+                        "Наименование": b["items"]["name"],
+                        "Категория": b["items"]["category"],
+                        "Партия": b["batch_number"],
+                        "Остаток": f"{float(b['current_quantity']):.3f} {b['items']['unit']}",
+                        "Годен до": b["expiry_date"]
+                    }
                     if fin_ok:
                         r["Цена (₸)"] = float(b["cost_price_kzt"])
                         r["Сумма (₸)"] = round(float(b["current_quantity"]) * float(b["cost_price_kzt"]), 2)
@@ -98,7 +104,13 @@ with tm["📦 Склад"]:
         else:
             rows = []
             for b in fb:
-                r = {"Продукция": b["items"]["name"], "Категория": b["items"]["category"], "Партия": b["batch_number"], "Остаток": f"{float(b['current_quantity']):.3f} {b['items']['unit']}", "Годен до": b["expiry_date"]}
+                r = {
+                    "Продукция": b["items"]["name"],
+                    "Категория": b["items"]["category"],
+                    "Партия": b["batch_number"],
+                    "Остаток": f"{float(b['current_quantity']):.3f} {b['items']['unit']}",
+                    "Годен до": b["expiry_date"]
+                }
                 if fin_ok:
                     r["Себестоимость (₸)"] = float(b["cost_price_kzt"])
                     r["Сумма (₸)"] = round(float(b["current_quantity"]) * float(b["cost_price_kzt"]), 2)
@@ -124,11 +136,14 @@ with tm["📦 Склад"]:
                         nq = round(cq - qw, 3) if op.startswith("Списание") else round(cq + qw, 3)
                         mt = "write_off" if op.startswith("Списание") else "return"
                         supabase.table("batches").update({"current_quantity": nq}).eq("id", bo["id"]).execute()
-                        supabase.table("movements").insert({"movement_type": mt, "item_id": bo["item_id"], "batch_id": bo["id"], "quantity": qw, "price_kzt": float(bo["cost_price_kzt"]), "comment": f"[{user['full_name']}] {cm}"}).execute()
+                        supabase.table("movements").insert({
+                            "movement_type": mt, "item_id": bo["item_id"],
+                            "batch_id": bo["id"], "quantity": qw,
+                            "price_kzt": float(bo["cost_price_kzt"]), "comment": f"[{user['full_name']}] {cm}"
+                        }).execute()
                         st.success("Готово!")
                         st.rerun()
 
-# 2. ПРИХОД СЫРЬЯ (СВЯЗАН СО СПРАВОЧНИКОМ)
 if "➕ Приход сырья" in tm:
     with tm["➕ Приход сырья"]:
         st.subheader("Оформление прихода сырья (выбор из справочника)")
@@ -144,7 +159,6 @@ if "➕ Приход сырья" in tm:
                 for s in sups:
                     smap[s["name"]] = s["id"]
                 ss = st.selectbox("Поставщик (из справочника)", list(smap.keys()))
-
                 imap = {f"{i['name']} [{i['category']}] ({i['unit']})": i for i in raw_i}
                 si = st.selectbox("Сырьё (из справочника) *", list(imap.keys()))
 
@@ -171,26 +185,21 @@ if "➕ Приход сырья" in tm:
                         }).execute()
                         st.success(f"Приход {io['name']} ({pq} {io['unit']}) сохранён!")
 
-# 3. ПРОИЗВОДСТВО
 if "🏭 Производство" in tm:
     with tm["🏭 Производство"]:
-        pa, pr = st.tabs(["🔨 Выпуск продукции", "📜 Рецептуры (Техкарты)"])
-        recs = supabase.table("recipes").select("*, items(name, unit, shelf_life_days), recipe_ingredients(*, items(name, unit))").execute().data or []
+        render_production(supabase, items, batches, user)
 
-        with pr:
-            fin_i = [i for i in items if i["type"] == "finished"]
-            raw_i = [i for i in items if i["type"] == "raw"]
-            if not fin_i or not raw_i:
-                st.warning("Добавьте сырьё и готовую продукцию во вкладке «⚙️ Справочники».")
-            else:
-                fmap = {f"{i['name']} ({i['unit']})": i for i in fin_i}
-                sf = st.selectbox("Готовый продукт (из справочника)", list(fmap.keys()))
-                rn = st.text_input("Название рецепта", value="Стандарт (на 10 кг)")
-                bo = st.number_input("Базовый выход", min_value=0.1, value=10.0, step=1.0)
-                if "ting" not in st.session_state:
-                    st.session_state.ting = []
-                ci1, ci2, ci3 = st.columns([3, 2, 1])
-                rmap = {f"{i['name']} ({i['unit']})": i for i in raw_i}
-                ii = ci1.selectbox("Сырьё (из справочника)", list(rmap.keys()))
-                iq = ci2.number_input("Норма", min_value=0.001, step=0.1, format="%.3f")
-                if ci3.button("➕ Добавить"):
+if "🚚 Реализация" in tm:
+    with tm["🚚 Реализация"]:
+        render_sales_and_reports(supabase, batches, cps, user, mode="sales")
+
+if "📊 Отчёты" in tm:
+    with tm["📊 Отчёты"]:
+        render_sales_and_reports(supabase, batches, cps, user, mode="reports")
+
+with tm["⚙️ Справочники"]:
+    render_catalog(supabase, items, cps)
+
+if "👥 Пользователи" in tm:
+    with tm["👥 Пользователи"]:
+        render_users(supabase, ROLES)

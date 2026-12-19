@@ -9,7 +9,7 @@ from operations import render_production, render_sales_and_reports
 logo_file = "logo.png" if os.path.exists("logo.png") else ("logo.jpg" if os.path.exists("logo.jpg") else None)
 
 st.set_page_config(
-    page_title="КӘУАП | ШАШЛЫК — Учёт цеха (₸)",
+    page_title= "МУЖСКАЯ КУХНЯ — Учёт цеха (₸)",
     page_icon=logo_file if logo_file else "🔥",
     layout="wide"
 )

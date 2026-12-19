@@ -9,7 +9,7 @@ from operations import render_production, render_sales_and_reports
 logo_file = "logo.png" if os.path.exists("logo.png") else ("logo.jpg" if os.path.exists("logo.jpg") else None)
 
 st.set_page_config(
-    page_title= "МУЖСКАЯ КУХНЯ — Учёт цеха (₸)",
+    page_title="МУЖСКАЯ КУХНЯ — Учёт цеха (₸)",
     page_icon=logo_file if logo_file else "🔥",
     layout="wide"
 )
@@ -34,7 +34,7 @@ if st.session_state.user is None:
         if logo_file:
             _, img_c, _ = st.columns([1, 1.2, 1])
             img_c.image(logo_file, use_container_width=True)
-        st.markdown("<h2 style='text-align: center;'>КӘУАП | ШАШЛЫК — Учёт цеха (₸)</h2>", unsafe_allow_html=True)
+        st.markdown("<h2 style='text-align: center;'>МУЖСКАЯ КУХНЯ — Учёт цеха (₸)</h2>", unsafe_allow_html=True)
         with st.form("login_form"):
             u_login = st.text_input("Логин")
             u_pass = st.text_input("Пароль", type="password")
@@ -54,7 +54,7 @@ fin_ok = role in ("admin", "accountant")
 c_logo, c1, c2 = st.columns([0.7, 3.8, 1])
 if logo_file:
     c_logo.image(logo_file, width=85)
-c1.title("КӘУАП | ШАШЛЫК — Учёт цеха (₸)")
+c1.title("МУЖСКАЯ КУХНЯ — Учёт цеха (₸)")
 c1.caption(f"Сотрудник: **{user['full_name']}** | Роль: **{ROLES.get(role, role)}**")
 if c2.button("🚪 Выйти", use_container_width=True):
     st.session_state.user = None
